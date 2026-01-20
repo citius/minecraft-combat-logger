@@ -9,8 +9,10 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -27,6 +29,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
     private boolean playSound;
     private List<String> blockedCommands;
     private boolean clearInventory;
+    private boolean blockCommands;
 
     @Override
     public void onEnable() {
@@ -52,6 +55,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
             "punishments.clear-inventory",
             false
         );
+        blockCommands = config.getBoolean("block-commands.enabled", true);
         blockedCommands = config.getStringList("blocked-commands");
 
         // Пример команд по умолчанию
@@ -92,6 +96,88 @@ public class CombatLogger extends JavaPlugin implements Listener {
             "§cВы в бою! Не выходите " + combatTime + " сек."
         );
         sendActionBar(attacker, "§cВы атаковали игрока!");
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
+        if (!blockCommands) return;
+
+        Player player = event.getPlayer();
+
+        // Проверка на байпас
+        if (player.hasPermission("combatlogger.bypass.commands")) {
+            return;
+        }
+
+        // Проверяем, находится ли игрок в бою
+        if (!isInCombat(player)) {
+            return;
+        }
+
+        // Получаем команду (убираем "/" в начале)
+        String message = event.getMessage();
+        if (message.startsWith("/")) {
+            message = message.substring(1);
+        }
+
+        // Получаем первую часть команды (без аргументов)
+        String command = message.split(" ")[0].toLowerCase();
+
+        // Проверяем, заблокирована ли команда
+        boolean isBlocked = false;
+        for (String blocked : blockedCommands) {
+            if (blocked.startsWith("/")) {
+                blocked = blocked.substring(1);
+            }
+
+            // Простая проверка на совпадение
+            if (command.equalsIgnoreCase(blocked)) {
+                isBlocked = true;
+                break;
+            }
+
+            // Проверка с использованием * для подкоманд
+            if (blocked.contains("*")) {
+                String pattern = blocked.replace("*", ".*");
+                if (command.matches(pattern)) {
+                    isBlocked = true;
+                    break;
+                }
+            }
+
+            // Проверка на алиасы (например, "home" блокирует "homes" и "home:")
+            if (command.startsWith(blocked.toLowerCase() + ":") ||
+                command.startsWith(blocked.toLowerCase())) {
+                isBlocked = true;
+                break;
+            }
+        }
+
+        // Если команда заблокирована
+        if (isBlocked) {
+            event.setCancelled(true);
+
+            // Отправляем сообщение об ошибке
+            String errorMessage = config.getString("messages.command-blocked");
+            if (errorMessage == null || errorMessage.isEmpty()) {
+                errorMessage = "&cВы не можете использовать эту команду во время боя!";
+            }
+
+            long taggedTime = combatPlayers.get(player.getUniqueId());
+            long currentTime = System.currentTimeMillis();
+            long elapsedSeconds = (currentTime - taggedTime) / 1000;
+            long remaining = combatTime - elapsedSeconds;
+
+            errorMessage = errorMessage
+                .replace("%player%", player.getName())
+                .replace("%time%", String.valueOf(remaining))
+                .replace("%command%", command);
+
+            player.sendMessage(ChatColor.translateAlternateColorCodes('&', errorMessage));
+
+            // Также можно отправить в action bar
+            sendActionBar(player, "§cКоманда заблокирована! Осталось: §4" + remaining + "§c сек.");
+        }
     }
 
     @EventHandler
@@ -279,6 +365,9 @@ public class CombatLogger extends JavaPlugin implements Listener {
             sender.sendMessage(
                 "§6/combatlogger status <игрок> §7- Проверить статус"
             );
+            sender.sendMessage(
+                "§6/combatlogger blocked §7- Показать заблокированные команды"
+            );
             return true;
         }
 
@@ -332,11 +421,26 @@ public class CombatLogger extends JavaPlugin implements Listener {
                     return true;
                 }
                 boolean inCombat = isInCombat(target3);
+                long remainingTime = 0;
+                if (inCombat) {
+                    long taggedTime = combatPlayers.get(target3.getUniqueId());
+                    long currentTime = System.currentTimeMillis();
+                    long elapsedSeconds = (currentTime - taggedTime) / 1000;
+                    remainingTime = combatTime - elapsedSeconds;
+                }
                 sender.sendMessage(
                     "§eИгрок §6" +
                         target3.getName() +
-                        (inCombat ? " §cв комбате!" : " §aне в комбате")
+                        (inCombat ? " §cв комбате! Осталось: §4" + remainingTime + "§c сек." : " §aне в комбате")
                 );
+                break;
+            case "blocked":
+            case "commands":
+                sender.sendMessage("§eЗаблокированные команды в бою:");
+                for (String blockedCmd : blockedCommands) {
+                    sender.sendMessage("§7- §6" + blockedCmd);
+                }
+                sender.sendMessage("§eВсего: §6" + blockedCommands.size() + "§e команд");
                 break;
             default:
                 sender.sendMessage("§cНеизвестная команда!");
