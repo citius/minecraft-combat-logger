@@ -17,10 +17,19 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import com.sk89q.worldedit.bukkit.BukkitAdapter;
+import com.sk89q.worldguard.WorldGuard;
+import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
+import com.sk89q.worldguard.protection.ApplicableRegionSet;
+import com.sk89q.worldguard.protection.flags.Flags;
+import com.sk89q.worldguard.protection.flags.StateFlag;
+import com.sk89q.worldguard.protection.regions.RegionQuery;
+
 public class CombatLogger extends JavaPlugin implements Listener {
 
     private Map<UUID, Long> combatPlayers = new HashMap<>();
     private FileConfiguration config;
+    private boolean worldGuardEnabled = false;
 
     // Настройки из конфига
     private int combatTime;
@@ -30,6 +39,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
     private List<String> blockedCommands;
     private boolean clearInventory;
     private boolean blockCommands;
+    private boolean respectWorldGuard;
 
     @Override
     public void onEnable() {
@@ -42,6 +52,25 @@ public class CombatLogger extends JavaPlugin implements Listener {
         getLogger().info(
             "CombatLogger включен! Время боя: " + combatTime + " сек."
         );
+
+        if (worldGuardEnabled) {
+            getLogger().info("WorldGuard интеграция активна");
+        }
+    }
+
+    private void checkWorldGuard() {
+        try {
+            if (getServer().getPluginManager().getPlugin("WorldGuard") != null) {
+                worldGuardEnabled = true;
+                getLogger().info("WorldGuard обнаружен, интеграция включена");
+            } else {
+                worldGuardEnabled = false;
+                getLogger().info("WorldGuard не найден, PvP будет работать везде");
+            }
+        } catch (Exception e) {
+            worldGuardEnabled = false;
+            getLogger().warning("Ошибка при проверке WorldGuard: " + e.getMessage());
+        }
     }
 
     private void loadConfig() {
@@ -57,6 +86,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
         );
         blockCommands = config.getBoolean("block-commands.enabled", true);
         blockedCommands = config.getStringList("blocked-commands");
+        respectWorldGuard = config.getBoolean("worldguard.respect-regions", true);
 
         // Пример команд по умолчанию
         if (blockedCommands.isEmpty()) {
@@ -70,13 +100,43 @@ public class CombatLogger extends JavaPlugin implements Listener {
             config.set("blocked-commands", blockedCommands);
             saveConfig();
         }
+
+        if (!config.contains("worldguard.respect-regions")) {
+            config.set("worldguard.respect-regions", respectWorldGuard);
+            saveConfig();
+        }
+    }
+
+    private boolean isPvPAllowed(Player player) {
+        if (!worldGuardEnabled || !respectWorldGuard) {
+            return true;
+        }
+
+        try {
+            RegionQuery query = WorldGuard.getInstance().getPlatform().getRegionContainer().createQuery();
+            ApplicableRegionSet regions = query.getApplicableRegions(BukkitAdapter.adapt(player.getLocation()));
+            StateFlag.State pvpState = regions.queryState(null, Flags.PVP);
+
+            if (pvpState == StateFlag.State.DENY) {
+                return false;
+            }
+
+            return true;
+
+        } catch (Exception e) {
+            getLogger().warning("Ошибка при проверке WorldGuard регионов: " + e.getMessage());
+            return true;
+        }
+    }
+
+    private boolean isInSafeZone(Player player) {
+        return !isPvPAllowed(player);
     }
 
     @EventHandler
     public void onPlayerDamage(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player)) return;
         if (!(event.getDamager() instanceof Player)) return;
-        if (event.getDamage() <= 0) return;
 
         Player victim = (Player) event.getEntity();
         Player attacker = (Player) event.getDamager();
@@ -86,6 +146,29 @@ public class CombatLogger extends JavaPlugin implements Listener {
             victim.hasPermission("combatlogger.bypass") ||
             attacker.hasPermission("combatlogger.bypass")
         ) return;
+
+        if (worldGuardEnabled &&  respectWorldGuard) {
+            boolean victimInSafeZone = isInSafeZone(victim);
+            boolean attackerInSafeZone = isInSafeZone(attacker);
+
+            // Если хотя бы один игрок в безопасной зоне
+            if (victimInSafeZone || attackerInSafeZone) {
+                event.setCancelled(true);
+
+                if (victimInSafeZone) {
+                    attacker.sendMessage(ChatColor.RED + "Игрок находится в безопасной зоне!");
+                    victim.sendMessage(ChatColor.YELLOW + attacker.getName() + " попытался атаковать вас в безопасной зоне");
+                } else {
+                    attacker.sendMessage(ChatColor.RED + "Вы находитесь в безопасной зоне!");
+                }
+
+                if (playSound) {
+                    attacker.playSound(attacker.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
+                }
+
+                return;
+            }
+        }
 
         // Добавляем обоих в комбат
         tagPlayer(victim);
