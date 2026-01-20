@@ -76,6 +76,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
     public void onPlayerDamage(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player)) return;
         if (!(event.getDamager() instanceof Player)) return;
+        if (event.getDamage() <= 0) return;
 
         Player victim = (Player) event.getEntity();
         Player attacker = (Player) event.getDamager();
