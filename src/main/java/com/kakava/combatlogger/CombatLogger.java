@@ -1,0 +1,347 @@
+package com.kakava.combatlogger;
+
+import java.util.*;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Sound;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
+
+public class CombatLogger extends JavaPlugin implements Listener {
+
+    private Map<UUID, Long> combatPlayers = new HashMap<>();
+    private FileConfiguration config;
+
+    // Настройки из конфига
+    private int combatTime;
+    private boolean dropItems;
+    private boolean broadcastMessage;
+    private boolean playSound;
+    private List<String> blockedCommands;
+    private boolean clearInventory;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        loadConfig();
+
+        Bukkit.getPluginManager().registerEvents(this, this);
+        startCombatTimer();
+
+        getLogger().info(
+            "CombatLogger включен! Время боя: " + combatTime + " сек."
+        );
+    }
+
+    private void loadConfig() {
+        config = getConfig();
+
+        combatTime = config.getInt("combat.time", 15);
+        dropItems = config.getBoolean("punishments.drop-items", true);
+        broadcastMessage = config.getBoolean("punishments.broadcast", true);
+        playSound = config.getBoolean("punishments.play-sound", true);
+        clearInventory = config.getBoolean(
+            "punishments.clear-inventory",
+            false
+        );
+        blockedCommands = config.getStringList("blocked-commands");
+
+        // Пример команд по умолчанию
+        if (blockedCommands.isEmpty()) {
+            blockedCommands = Arrays.asList(
+                "home",
+                "spawn",
+                "tpa",
+                "warp",
+                "back"
+            );
+            config.set("blocked-commands", blockedCommands);
+            saveConfig();
+        }
+    }
+
+    @EventHandler
+    public void onPlayerDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player)) return;
+        if (!(event.getDamager() instanceof Player)) return;
+
+        Player victim = (Player) event.getEntity();
+        Player attacker = (Player) event.getDamager();
+
+        // Проверка на байпас
+        if (
+            victim.hasPermission("combatlogger.bypass") ||
+            attacker.hasPermission("combatlogger.bypass")
+        ) return;
+
+        // Добавляем обоих в комбат
+        tagPlayer(victim);
+        tagPlayer(attacker);
+
+        // Уведомление
+        sendActionBar(
+            victim,
+            "§cВы в бою! Не выходите " + combatTime + " сек."
+        );
+        sendActionBar(attacker, "§cВы атаковали игрока!");
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+
+        // Если игрок в комбате
+        if (isInCombat(player)) {
+            punishCombatLogger(player);
+        }
+    }
+
+    private void punishCombatLogger(Player player) {
+        // 1. Эффекты
+        if (playSound) {
+            player
+                .getWorld()
+                .playSound(
+                    player.getLocation(),
+                    Sound.ENTITY_LIGHTNING_BOLT_THUNDER,
+                    1.0f,
+                    1.0f
+                );
+        }
+
+        // 2. Выброс инвентаря
+        if (dropItems) {
+            for (ItemStack item : player.getInventory().getContents()) {
+                if (item != null) {
+                    player
+                        .getWorld()
+                        .dropItemNaturally(player.getLocation(), item);
+                }
+            }
+            for (ItemStack armor : player.getInventory().getArmorContents()) {
+                if (armor != null) {
+                    player
+                        .getWorld()
+                        .dropItemNaturally(player.getLocation(), armor);
+                }
+            }
+
+            // Выброс опыта
+            int exp = player.getTotalExperience();
+            player
+                .getWorld()
+                .spawn(
+                    player.getLocation(),
+                    org.bukkit.entity.ExperienceOrb.class
+                )
+                .setExperience(exp);
+        }
+
+        // 3. Очистка инвентаря (опционально)
+        if (clearInventory) {
+            player.getInventory().clear();
+            player.getInventory().setArmorContents(null);
+        }
+
+        // 4. Убийство игрока
+        player.setHealth(0.0);
+
+        // 5. Сообщение в чат
+        if (broadcastMessage) {
+            String message = config
+                .getString("messages.broadcast-escape")
+                .replace("%player%", player.getName())
+                .replace("%time%", String.valueOf(combatTime));
+
+            Bukkit.broadcastMessage(
+                ChatColor.translateAlternateColorCodes('&', message)
+            );
+        }
+
+        // 6. Логирование
+        getLogger().warning(
+            "Игрок " + player.getName() + " наказан за комбат-лог!"
+        );
+
+        // Удаляем из комбата
+        combatPlayers.remove(player.getUniqueId());
+    }
+
+    private void tagPlayer(Player player) {
+        combatPlayers.put(player.getUniqueId(), System.currentTimeMillis());
+
+        // Отправляем сообщение
+        String message = config
+            .getString("messages.combat-tagged")
+            .replace("%player%", player.getName())
+            .replace("%time%", String.valueOf(combatTime));
+
+        player.sendMessage(
+            ChatColor.translateAlternateColorCodes('&', message)
+        );
+    }
+
+    private boolean isInCombat(Player player) {
+        if (!combatPlayers.containsKey(player.getUniqueId())) return false;
+
+        long taggedTime = combatPlayers.get(player.getUniqueId());
+        long currentTime = System.currentTimeMillis();
+        long elapsedSeconds = (currentTime - taggedTime) / 1000;
+
+        return elapsedSeconds < combatTime;
+    }
+
+    private void startCombatTimer() {
+        Bukkit.getScheduler().runTaskTimer(
+            this,
+            () -> {
+                Iterator<Map.Entry<UUID, Long>> iterator = combatPlayers
+                    .entrySet()
+                    .iterator();
+
+                while (iterator.hasNext()) {
+                    Map.Entry<UUID, Long> entry = iterator.next();
+                    Player player = Bukkit.getPlayer(entry.getKey());
+
+                    if (player == null || !player.isOnline()) {
+                        iterator.remove();
+                        continue;
+                    }
+
+                    long taggedTime = entry.getValue();
+                    long currentTime = System.currentTimeMillis();
+                    long elapsedSeconds = (currentTime - taggedTime) / 1000;
+                    long remaining = combatTime - elapsedSeconds;
+
+                    if (remaining <= 0) {
+                        // Комбат окончен
+                        iterator.remove();
+                        player.sendMessage(
+                            ChatColor.GREEN + "Вы вышли из режима боя!"
+                        );
+                    } else if (remaining <= 5) {
+                        // Обратный отсчет последних 5 секунд
+                        sendActionBar(
+                            player,
+                            "§cБой окончится через §4" + remaining + "§c сек!"
+                        );
+                    }
+                }
+            },
+            20L,
+            20L
+        ); // Каждую секунду
+    }
+
+    private void sendActionBar(Player player, String message) {
+        try {
+            // Поддержка ActionBar для разных версий
+            player
+                .spigot()
+                .sendMessage(
+                    net.md_5.bungee.api.ChatMessageType.ACTION_BAR,
+                    net.md_5.bungee.api.chat.TextComponent.fromLegacyText(
+                        message
+                    )
+                );
+        } catch (Exception e) {
+            player.sendMessage(message);
+        }
+    }
+
+    @Override
+    public boolean onCommand(
+        CommandSender sender,
+        Command cmd,
+        String label,
+        String[] args
+    ) {
+        if (args.length == 0) {
+            sender.sendMessage("§eКоманды CombatLogger:");
+            sender.sendMessage(
+                "§6/combatlogger reload §7- Перезагрузить конфиг"
+            );
+            sender.sendMessage(
+                "§6/combatlogger tag <игрок> §7- Принудительно затегерить"
+            );
+            sender.sendMessage(
+                "§6/combatlogger untag <игрок> §7- Снять тег комбата"
+            );
+            sender.sendMessage(
+                "§6/combatlogger status <игрок> §7- Проверить статус"
+            );
+            return true;
+        }
+
+        switch (args[0].toLowerCase()) {
+            case "reload":
+                reloadConfig();
+                loadConfig();
+                sender.sendMessage("§aКонфиг перезагружен!");
+                break;
+            case "tag":
+                if (args.length < 2) {
+                    sender.sendMessage(
+                        "§cИспользование: /combatlogger tag <игрок>"
+                    );
+                    return true;
+                }
+                Player target = Bukkit.getPlayer(args[1]);
+                if (target == null) {
+                    sender.sendMessage("§cИгрок не найден!");
+                    return true;
+                }
+                tagPlayer(target);
+                sender.sendMessage(
+                    "§aИгрок " + target.getName() + " теперь в комбате!"
+                );
+                break;
+            case "untag":
+                if (args.length < 2) {
+                    sender.sendMessage(
+                        "§cИспользование: /combatlogger untag <игрок>"
+                    );
+                    return true;
+                }
+                Player target2 = Bukkit.getPlayer(args[1]);
+                if (target2 == null) {
+                    sender.sendMessage("§cИгрок не найден!");
+                    return true;
+                }
+                combatPlayers.remove(target2.getUniqueId());
+                sender.sendMessage(
+                    "§aС игрока " + target2.getName() + " снят тег комбата!"
+                );
+                break;
+            case "status":
+                Player target3 =
+                    args.length > 1
+                        ? Bukkit.getPlayer(args[1])
+                        : (sender instanceof Player ? (Player) sender : null);
+                if (target3 == null) {
+                    sender.sendMessage("§cИгрок не найден!");
+                    return true;
+                }
+                boolean inCombat = isInCombat(target3);
+                sender.sendMessage(
+                    "§eИгрок §6" +
+                        target3.getName() +
+                        (inCombat ? " §cв комбате!" : " §aне в комбате")
+                );
+                break;
+            default:
+                sender.sendMessage("§cНеизвестная команда!");
+        }
+
+        return true;
+    }
+}

@@ -1,0 +1,30 @@
+# CombatLogger Configuration v1.0
+
+# Настройки боя
+combat:
+    time: 15 # Время комбата в секундах
+
+# Наказания за выход во время боя
+punishments:
+    drop-items: true # Выбрасывать все предметы
+    clear-inventory: false # Полностью очищать инвентарь (вместе с выбросом)
+    broadcast: true # Сообщать в чат о комбат-логе
+    play-sound: true # Проигрывать звук молнии
+
+# Блокируемые команды во время боя
+blocked-commands:
+    - home
+    - spawn
+    - tpa
+    - warp
+    - back
+    - tpahere
+    - sethome
+    - delhome
+
+# Сообщения
+messages:
+    combat-tagged: "&c⚔ &fВы вступили в бой! Не выходите &c%time% &fсекунд!"
+    broadcast-escape: "&8[&c⚠&8] &cИгрок &4%player% &cсбежал из боя и потерял весь лут!"
+    command-blocked: "&cЭту команду нельзя использовать во время боя!"
+    no-permission: "&cУ вас нет прав!"
