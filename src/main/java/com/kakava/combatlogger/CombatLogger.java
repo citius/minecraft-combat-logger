@@ -315,8 +315,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
                         player.sendMessage(
                             ChatColor.GREEN + "Вы вышли из режима боя!"
                         );
-                    } else if (remaining <= 5) {
-                        // Обратный отсчет последних 5 секунд
+                    } else {
                         sendActionBar(
                             player,
                             "§cБой окончится через §4" + remaining + "§c сек!"
