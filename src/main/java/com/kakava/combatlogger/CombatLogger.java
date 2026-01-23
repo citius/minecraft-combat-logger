@@ -1,5 +1,12 @@
 package com.kakava.combatlogger;
 
+import com.sk89q.worldedit.bukkit.BukkitAdapter;
+import com.sk89q.worldguard.WorldGuard;
+import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
+import com.sk89q.worldguard.protection.ApplicableRegionSet;
+import com.sk89q.worldguard.protection.flags.Flags;
+import com.sk89q.worldguard.protection.flags.StateFlag;
+import com.sk89q.worldguard.protection.regions.RegionQuery;
 import java.util.*;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -16,14 +23,6 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
-
-import com.sk89q.worldedit.bukkit.BukkitAdapter;
-import com.sk89q.worldguard.WorldGuard;
-import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
-import com.sk89q.worldguard.protection.ApplicableRegionSet;
-import com.sk89q.worldguard.protection.flags.Flags;
-import com.sk89q.worldguard.protection.flags.StateFlag;
-import com.sk89q.worldguard.protection.regions.RegionQuery;
 
 public class CombatLogger extends JavaPlugin implements Listener {
 
@@ -49,6 +48,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
         Bukkit.getPluginManager().registerEvents(this, this);
         startCombatTimer();
 
+        checkWorldGuard();
         getLogger().info(
             "CombatLogger включен! Время боя: " + combatTime + " сек."
         );
@@ -60,16 +60,22 @@ public class CombatLogger extends JavaPlugin implements Listener {
 
     private void checkWorldGuard() {
         try {
-            if (getServer().getPluginManager().getPlugin("WorldGuard") != null) {
+            if (
+                getServer().getPluginManager().getPlugin("WorldGuard") != null
+            ) {
                 worldGuardEnabled = true;
                 getLogger().info("WorldGuard обнаружен, интеграция включена");
             } else {
                 worldGuardEnabled = false;
-                getLogger().info("WorldGuard не найден, PvP будет работать везде");
+                getLogger().info(
+                    "WorldGuard не найден, PvP будет работать везде"
+                );
             }
         } catch (Exception e) {
             worldGuardEnabled = false;
-            getLogger().warning("Ошибка при проверке WorldGuard: " + e.getMessage());
+            getLogger().warning(
+                "Ошибка при проверке WorldGuard: " + e.getMessage()
+            );
         }
     }
 
@@ -86,7 +92,10 @@ public class CombatLogger extends JavaPlugin implements Listener {
         );
         blockCommands = config.getBoolean("block-commands.enabled", true);
         blockedCommands = config.getStringList("blocked-commands");
-        respectWorldGuard = config.getBoolean("worldguard.respect-regions", true);
+        respectWorldGuard = config.getBoolean(
+            "worldguard.respect-regions",
+            true
+        );
 
         // Пример команд по умолчанию
         if (blockedCommands.isEmpty()) {
@@ -113,8 +122,13 @@ public class CombatLogger extends JavaPlugin implements Listener {
         }
 
         try {
-            RegionQuery query = WorldGuard.getInstance().getPlatform().getRegionContainer().createQuery();
-            ApplicableRegionSet regions = query.getApplicableRegions(BukkitAdapter.adapt(player.getLocation()));
+            RegionQuery query = WorldGuard.getInstance()
+                .getPlatform()
+                .getRegionContainer()
+                .createQuery();
+            ApplicableRegionSet regions = query.getApplicableRegions(
+                BukkitAdapter.adapt(player.getLocation())
+            );
             StateFlag.State pvpState = regions.queryState(null, Flags.PVP);
 
             if (pvpState == StateFlag.State.DENY) {
@@ -122,9 +136,10 @@ public class CombatLogger extends JavaPlugin implements Listener {
             }
 
             return true;
-
         } catch (Exception e) {
-            getLogger().warning("Ошибка при проверке WorldGuard регионов: " + e.getMessage());
+            getLogger().warning(
+                "Ошибка при проверке WorldGuard регионов: " + e.getMessage()
+            );
             return true;
         }
     }
@@ -147,7 +162,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
             attacker.hasPermission("combatlogger.bypass")
         ) return;
 
-        if (worldGuardEnabled &&  respectWorldGuard) {
+        if (worldGuardEnabled && respectWorldGuard) {
             boolean victimInSafeZone = isInSafeZone(victim);
             boolean attackerInSafeZone = isInSafeZone(attacker);
 
@@ -156,14 +171,27 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 event.setCancelled(true);
 
                 if (victimInSafeZone) {
-                    attacker.sendMessage(ChatColor.RED + "Игрок находится в безопасной зоне!");
-                    victim.sendMessage(ChatColor.YELLOW + attacker.getName() + " попытался атаковать вас в безопасной зоне");
+                    attacker.sendMessage(
+                        ChatColor.RED + "Игрок находится в безопасной зоне!"
+                    );
+                    victim.sendMessage(
+                        ChatColor.YELLOW +
+                            attacker.getName() +
+                            " попытался атаковать вас в безопасной зоне"
+                    );
                 } else {
-                    attacker.sendMessage(ChatColor.RED + "Вы находитесь в безопасной зоне!");
+                    attacker.sendMessage(
+                        ChatColor.RED + "Вы находитесь в безопасной зоне!"
+                    );
                 }
 
                 if (playSound) {
-                    attacker.playSound(attacker.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
+                    attacker.playSound(
+                        attacker.getLocation(),
+                        Sound.BLOCK_NOTE_BLOCK_BASS,
+                        1.0f,
+                        0.5f
+                    );
                 }
 
                 return;
@@ -230,8 +258,10 @@ public class CombatLogger extends JavaPlugin implements Listener {
             }
 
             // Проверка на алиасы (например, "home" блокирует "homes" и "home:")
-            if (command.startsWith(blocked.toLowerCase() + ":") ||
-                command.startsWith(blocked.toLowerCase())) {
+            if (
+                command.startsWith(blocked.toLowerCase() + ":") ||
+                command.startsWith(blocked.toLowerCase())
+            ) {
                 isBlocked = true;
                 break;
             }
@@ -244,7 +274,8 @@ public class CombatLogger extends JavaPlugin implements Listener {
             // Отправляем сообщение об ошибке
             String errorMessage = config.getString("messages.command-blocked");
             if (errorMessage == null || errorMessage.isEmpty()) {
-                errorMessage = "&cВы не можете использовать эту команду во время боя!";
+                errorMessage =
+                    "&cВы не можете использовать эту команду во время боя!";
             }
 
             long taggedTime = combatPlayers.get(player.getUniqueId());
@@ -257,10 +288,15 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 .replace("%time%", String.valueOf(remaining))
                 .replace("%command%", command);
 
-            player.sendMessage(ChatColor.translateAlternateColorCodes('&', errorMessage));
+            player.sendMessage(
+                ChatColor.translateAlternateColorCodes('&', errorMessage)
+            );
 
             // Также можно отправить в action bar
-            sendActionBar(player, "§cКоманда заблокирована! Осталось: §4" + remaining + "§c сек.");
+            sendActionBar(
+                player,
+                "§cКоманда заблокирована! Осталось: §4" + remaining + "§c сек."
+            );
         }
     }
 
@@ -514,7 +550,11 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 sender.sendMessage(
                     "§eИгрок §6" +
                         target3.getName() +
-                        (inCombat ? " §cв комбате! Осталось: §4" + remainingTime + "§c сек." : " §aне в комбате")
+                        (inCombat
+                            ? " §cв комбате! Осталось: §4" +
+                              remainingTime +
+                              "§c сек."
+                            : " §aне в комбате")
                 );
                 break;
             case "blocked":
@@ -523,7 +563,9 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 for (String blockedCmd : blockedCommands) {
                     sender.sendMessage("§7- §6" + blockedCmd);
                 }
-                sender.sendMessage("§eВсего: §6" + blockedCommands.size() + "§e команд");
+                sender.sendMessage(
+                    "§eВсего: §6" + blockedCommands.size() + "§e команд"
+                );
                 break;
             default:
                 sender.sendMessage("§cНеизвестная команда!");
