@@ -1,1 +1,6 @@
-.target
+!target
+target/*
+.factorypath
+.project
+.settings
+.classpath

@@ -2,7 +2,6 @@ package com.kakava.combatlogger;
 
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldguard.WorldGuard;
-import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
 import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.flags.Flags;
 import com.sk89q.worldguard.protection.flags.StateFlag;
@@ -118,6 +117,9 @@ public class CombatLogger extends JavaPlugin implements Listener {
 
     private boolean isPvPAllowed(Player player) {
         if (!worldGuardEnabled || !respectWorldGuard) {
+            getLogger().warning(
+                "PvP проверка не учитывается, бой всегда разрешён!"
+            );
             return true;
         }
 
@@ -132,6 +134,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
             StateFlag.State pvpState = regions.queryState(null, Flags.PVP);
 
             if (pvpState == StateFlag.State.DENY) {
+                getLogger().warning("PvP запрещен!!!");
                 return false;
             }
 
@@ -165,6 +168,13 @@ public class CombatLogger extends JavaPlugin implements Listener {
         if (worldGuardEnabled && respectWorldGuard) {
             boolean victimInSafeZone = isInSafeZone(victim);
             boolean attackerInSafeZone = isInSafeZone(attacker);
+
+            getLogger().info(
+                "Участники боя в безопасной зоне: атакующий - " +
+                    (attackerInSafeZone ? "Да" : "Нет") +
+                    ", жертва - " +
+                    (victimInSafeZone ? "Да" : "Нет")
+            );
 
             // Если хотя бы один игрок в безопасной зоне
             if (victimInSafeZone || attackerInSafeZone) {
