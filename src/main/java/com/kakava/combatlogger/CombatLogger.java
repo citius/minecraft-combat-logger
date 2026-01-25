@@ -128,16 +128,33 @@ public class CombatLogger extends JavaPlugin implements Listener {
             ApplicableRegionSet regions = query.getApplicableRegions(
                 BukkitAdapter.adapt(player.getLocation())
             );
-            StateFlag.State pvpState = regions.queryState(null, Flags.PVP);
 
             // Логируем для отладки
             getLogger().info(
-                "Проверка PvP для " +
+                "Проверка регионов для " +
                     player.getName() +
-                    " в регионах: " +
-                    regions.size() +
-                    ", PvP состояние: " +
-                    pvpState
+                    " в " +
+                    player.getLocation() +
+                    ", количество регионов: " +
+                    regions.size()
+            );
+
+            // Проверяем каждый регион отдельно
+            for (com.sk89q.worldguard.protection.regions.ProtectedRegion region : regions) {
+                getLogger().info("Регион: " + region.getId());
+            }
+
+            // Правильная проверка флага PVP
+            // Второй параметр - это GlobalRegionMembers (null для проверки глобально)
+            // Третий параметр - это LocalRegionMembers (null для проверки глобально)
+            StateFlag.State pvpState = regions.queryState(
+                null,
+                null,
+                Flags.PVP
+            );
+
+            getLogger().info(
+                "PvP состояние для " + player.getName() + ": " + pvpState
             );
 
             // Если PvP запрещён в регионе
@@ -149,19 +166,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 return true;
             }
 
-            // Дополнительная проверка на флаг INVINCIBILITY (неуязвимость)
-            StateFlag.State invincibilityState = regions.queryState(
-                null,
-                Flags.INVINCIBILITY
-            );
-            if (invincibilityState == StateFlag.State.ALLOW) {
-                getLogger().info(
-                    player.getName() +
-                        " находится в безопасной зоне (неуязвимость)"
-                );
-                return true;
-            }
-
+            // Если PvP разрешён или не установлен (ALLOW или null)
             return false;
         } catch (Exception e) {
             getLogger().warning(
