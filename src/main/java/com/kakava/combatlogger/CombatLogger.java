@@ -117,9 +117,6 @@ public class CombatLogger extends JavaPlugin implements Listener {
 
     private boolean isPvPAllowed(Player player) {
         if (!worldGuardEnabled || !respectWorldGuard) {
-            getLogger().warning(
-                "PvP проверка не учитывается, бой всегда разрешён!"
-            );
             return true;
         }
 
@@ -134,7 +131,6 @@ public class CombatLogger extends JavaPlugin implements Listener {
             StateFlag.State pvpState = regions.queryState(null, Flags.PVP);
 
             if (pvpState == StateFlag.State.DENY) {
-                getLogger().warning("PvP запрещен!!!");
                 return false;
             }
 
@@ -159,6 +155,9 @@ public class CombatLogger extends JavaPlugin implements Listener {
         Player victim = (Player) event.getEntity();
         Player attacker = (Player) event.getDamager();
 
+        // Проверка на самоповреждение
+        if (victim.equals(attacker)) return;
+
         // Проверка на байпас
         if (
             victim.hasPermission("combatlogger.bypass") ||
@@ -170,29 +169,48 @@ public class CombatLogger extends JavaPlugin implements Listener {
             boolean attackerInSafeZone = isInSafeZone(attacker);
 
             getLogger().info(
-                "Участники боя в безопасной зоне: атакующий - " +
-                    (attackerInSafeZone ? "Да" : "Нет") +
-                    ", жертва - " +
-                    (victimInSafeZone ? "Да" : "Нет")
+                "Проверка PvP: " +
+                    attacker.getName() +
+                    " -> " +
+                    victim.getName()
+            );
+            getLogger().info(
+                "В безопасной зоне: атакующий=" +
+                    attackerInSafeZone +
+                    ", жертва=" +
+                    victimInSafeZone
             );
 
             // Если хотя бы один игрок в безопасной зоне
             if (victimInSafeZone || attackerInSafeZone) {
                 event.setCancelled(true);
 
-                if (victimInSafeZone) {
+                if (victimInSafeZone && !attackerInSafeZone) {
                     attacker.sendMessage(
-                        ChatColor.RED + "Игрок находится в безопасной зоне!"
+                        ChatColor.RED +
+                            "Этот игрок находится в безопасной зоне!"
                     );
                     victim.sendMessage(
                         ChatColor.YELLOW +
                             attacker.getName() +
                             " попытался атаковать вас в безопасной зоне"
                     );
-                } else {
+                    getLogger().info(
+                        "Атака отменена: жертва в безопасной зоне"
+                    );
+                } else if (!victimInSafeZone && attackerInSafeZone) {
                     attacker.sendMessage(
                         ChatColor.RED + "Вы находитесь в безопасной зоне!"
                     );
+                    getLogger().info(
+                        "Атака отменена: атакующий в безопасной зоне"
+                    );
+                } else {
+                    attacker.sendMessage(
+                        ChatColor.RED +
+                            "Оба игрока находятся в безопасной зоне!"
+                    );
+                    getLogger().info("Атака отменена: оба в безопасной зоне");
                 }
 
                 if (playSound) {
@@ -218,6 +236,13 @@ public class CombatLogger extends JavaPlugin implements Listener {
             "§cВы в бою! Не выходите " + combatTime + " сек."
         );
         sendActionBar(attacker, "§cВы атаковали игрока!");
+
+        getLogger().info(
+            "Игроки добавлены в комбат: " +
+                attacker.getName() +
+                " и " +
+                victim.getName()
+        );
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -336,45 +361,83 @@ public class CombatLogger extends JavaPlugin implements Listener {
 
         // 2. Выброс инвентаря
         if (dropItems) {
+            // Получаем и сохраняем все предметы ДО очистки
+            List<ItemStack> allItems = new ArrayList<>();
+
+            // Основной инвентарь
             for (ItemStack item : player.getInventory().getContents()) {
-                if (item != null) {
+                if (item != null && !item.getType().isAir()) {
+                    allItems.add(item.clone()); // Клонируем, чтобы не потерять
+                }
+            }
+
+            // Броня
+            for (ItemStack armor : player.getInventory().getArmorContents()) {
+                if (armor != null && !armor.getType().isAir()) {
+                    allItems.add(armor.clone());
+                }
+            }
+
+            // Оффхенд (для версий 1.9+)
+            try {
+                ItemStack offhand = player.getInventory().getItemInOffHand();
+                if (offhand != null && !offhand.getType().isAir()) {
+                    allItems.add(offhand.clone());
+                }
+            } catch (NoSuchMethodError e) {
+                // Для старых версий
+            }
+
+            // 3. Очистка инвентаря (делаем это перед дропом)
+            player.getInventory().clear();
+            player.getInventory().setArmorContents(null);
+
+            // Сбрасываем уровень опыта и сохраняем его для дропа
+            int exp = player.getTotalExperience();
+            player.setTotalExperience(0);
+            player.setLevel(0);
+            player.setExp(0);
+
+            // 4. Дропаем ВСЕ предметы
+            for (ItemStack item : allItems) {
+                if (item != null && !item.getType().isAir()) {
                     player
                         .getWorld()
                         .dropItemNaturally(player.getLocation(), item);
                 }
             }
-            for (ItemStack armor : player.getInventory().getArmorContents()) {
-                if (armor != null) {
-                    player
-                        .getWorld()
-                        .dropItemNaturally(player.getLocation(), armor);
-                }
+
+            // 5. Дроп опыта
+            if (exp > 0) {
+                player
+                    .getWorld()
+                    .spawn(
+                        player.getLocation(),
+                        org.bukkit.entity.ExperienceOrb.class
+                    )
+                    .setExperience(exp);
             }
-
-            // Выброс опыта
-            int exp = player.getTotalExperience();
-            player
-                .getWorld()
-                .spawn(
-                    player.getLocation(),
-                    org.bukkit.entity.ExperienceOrb.class
-                )
-                .setExperience(exp);
-        }
-
-        // 3. Очистка инвентаря (опционально)
-        if (clearInventory) {
+        } else if (clearInventory) {
+            // Если не дропаем, но нужно очистить
             player.getInventory().clear();
             player.getInventory().setArmorContents(null);
+            player.setTotalExperience(0);
+            player.setLevel(0);
+            player.setExp(0);
         }
 
-        // 4. Убийство игрока
+        // 6. Убийство игрока (после дропа предметов)
         player.setHealth(0.0);
 
-        // 5. Сообщение в чат
+        // 7. Сообщение в чат
         if (broadcastMessage) {
-            String message = config
-                .getString("messages.broadcast-escape")
+            String message = config.getString("messages.broadcast-escape");
+
+            if (message == null || message.isEmpty()) {
+                message = "&cИгрок %player% вышел во время боя и был наказан!";
+            }
+
+            message = message
                 .replace("%player%", player.getName())
                 .replace("%time%", String.valueOf(combatTime));
 
@@ -383,7 +446,7 @@ public class CombatLogger extends JavaPlugin implements Listener {
             );
         }
 
-        // 6. Логирование
+        // 8. Логирование
         getLogger().warning(
             "Игрок " + player.getName() + " наказан за комбат-лог!"
         );
@@ -393,11 +456,29 @@ public class CombatLogger extends JavaPlugin implements Listener {
     }
 
     private void tagPlayer(Player player) {
-        combatPlayers.put(player.getUniqueId(), System.currentTimeMillis());
+        long currentTime = System.currentTimeMillis();
+
+        // Проверяем, не тегнут ли уже игрок
+        if (combatPlayers.containsKey(player.getUniqueId())) {
+            long taggedTime = combatPlayers.get(player.getUniqueId());
+            long elapsedSeconds = (currentTime - taggedTime) / 1000;
+
+            // Если уже в комбате, просто обновляем время
+            if (elapsedSeconds < combatTime) {
+                combatPlayers.put(player.getUniqueId(), currentTime);
+                return;
+            }
+        }
+
+        combatPlayers.put(player.getUniqueId(), currentTime);
 
         // Отправляем сообщение
-        String message = config
-            .getString("messages.combat-tagged")
+        String message = config.getString("messages.combat-tagged");
+        if (message == null || message.isEmpty()) {
+            message = "&cВы в бою! Не выходите %time% секунд!";
+        }
+
+        message = message
             .replace("%player%", player.getName())
             .replace("%time%", String.valueOf(combatTime));
 
