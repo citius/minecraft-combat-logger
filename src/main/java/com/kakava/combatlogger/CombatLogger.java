@@ -2,6 +2,7 @@ package com.kakava.combatlogger;
 
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldguard.WorldGuard;
+import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
 import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.flags.Flags;
 import com.sk89q.worldguard.protection.flags.StateFlag;
@@ -121,44 +122,35 @@ public class CombatLogger extends JavaPlugin implements Listener {
         }
 
         try {
+            // Способ 1: Используем WorldGuardPlugin напрямую (наиболее надёжно)
+            WorldGuardPlugin wg = WorldGuardPlugin.inst();
+            com.sk89q.worldguard.LocalPlayer localPlayer = wg.wrapPlayer(
+                player
+            );
+
             RegionQuery query = WorldGuard.getInstance()
                 .getPlatform()
                 .getRegionContainer()
                 .createQuery();
-            ApplicableRegionSet regions = query.getApplicableRegions(
-                BukkitAdapter.adapt(player.getLocation())
-            );
 
-            // Логируем для отладки
-            getLogger().info(
-                "Проверка регионов для " +
-                    player.getName() +
-                    " в " +
-                    player.getLocation() +
-                    ", количество регионов: " +
-                    regions.size()
-            );
-
-            // Проверяем каждый регион отдельно
-            for (com.sk89q.worldguard.protection.regions.ProtectedRegion region : regions) {
-                getLogger().info("Регион: " + region.getId());
-            }
-
-            // Правильная проверка флага PVP
-            // Второй параметр - это GlobalRegionMembers (null для проверки глобально)
-            // Третий параметр - это LocalRegionMembers (null для проверки глобально)
-            StateFlag.State pvpState = regions.queryState(
-                null,
-                null,
+            // Используем testState для проверки флага PVP
+            boolean canPvP = query.testState(
+                BukkitAdapter.adapt(player.getLocation()),
+                localPlayer,
                 Flags.PVP
             );
 
             getLogger().info(
-                "PvP состояние для " + player.getName() + ": " + pvpState
+                "Проверка PvP для " +
+                    player.getName() +
+                    " в " +
+                    player.getLocation() +
+                    ", canPvP: " +
+                    canPvP
             );
 
-            // Если PvP запрещён в регионе
-            if (pvpState == StateFlag.State.DENY) {
+            // Если PvP запрещён, значит это безопасная зона
+            if (!canPvP) {
                 getLogger().info(
                     player.getName() +
                         " находится в безопасной зоне (PvP запрещён)"
@@ -166,7 +158,6 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 return true;
             }
 
-            // Если PvP разрешён или не установлен (ALLOW или null)
             return false;
         } catch (Exception e) {
             getLogger().warning(
@@ -175,7 +166,6 @@ public class CombatLogger extends JavaPlugin implements Listener {
                     ": " +
                     e.getMessage()
             );
-            e.printStackTrace();
             return false;
         }
     }
