@@ -115,9 +115,9 @@ public class CombatLogger extends JavaPlugin implements Listener {
         }
     }
 
-    private boolean isPvPAllowed(Player player) {
+    private boolean isInSafeZone(Player player) {
         if (!worldGuardEnabled || !respectWorldGuard) {
-            return true;
+            return false; // Без WorldGuard нет безопасных зон
         }
 
         try {
@@ -130,21 +130,49 @@ public class CombatLogger extends JavaPlugin implements Listener {
             );
             StateFlag.State pvpState = regions.queryState(null, Flags.PVP);
 
+            // Логируем для отладки
+            getLogger().info(
+                "Проверка PvP для " +
+                    player.getName() +
+                    " в регионах: " +
+                    regions.size() +
+                    ", PvP состояние: " +
+                    pvpState
+            );
+
+            // Если PvP запрещён в регионе
             if (pvpState == StateFlag.State.DENY) {
-                return false;
+                getLogger().info(
+                    player.getName() +
+                        " находится в безопасной зоне (PvP запрещён)"
+                );
+                return true;
             }
 
-            return true;
+            // Дополнительная проверка на флаг INVINCIBILITY (неуязвимость)
+            StateFlag.State invincibilityState = regions.queryState(
+                null,
+                Flags.INVINCIBILITY
+            );
+            if (invincibilityState == StateFlag.State.ALLOW) {
+                getLogger().info(
+                    player.getName() +
+                        " находится в безопасной зоне (неуязвимость)"
+                );
+                return true;
+            }
+
+            return false;
         } catch (Exception e) {
             getLogger().warning(
-                "Ошибка при проверке WorldGuard регионов: " + e.getMessage()
+                "Ошибка при проверке WorldGuard регионов для " +
+                    player.getName() +
+                    ": " +
+                    e.getMessage()
             );
-            return true;
+            e.printStackTrace();
+            return false;
         }
-    }
-
-    private boolean isInSafeZone(Player player) {
-        return !isPvPAllowed(player);
     }
 
     @EventHandler
@@ -243,6 +271,18 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 " и " +
                 victim.getName()
         );
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerDeath(org.bukkit.event.entity.PlayerDeathEvent event) {
+        Player player = event.getEntity();
+
+        // Если игрок умер от нашего плагина, отменяем стандартный дроп
+        if (player.hasMetadata("combatlogger_death")) {
+            event.getDrops().clear();
+            event.setDroppedExp(0);
+            player.removeMetadata("combatlogger_death", this);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -347,6 +387,12 @@ public class CombatLogger extends JavaPlugin implements Listener {
     }
 
     private void punishCombatLogger(Player player) {
+        // Помечаем игрока, чтобы предотвратить стандартный дроп при смерти
+        player.setMetadata(
+            "combatlogger_death",
+            new org.bukkit.metadata.FixedMetadataValue(this, true)
+        );
+
         // 1. Эффекты
         if (playSound) {
             player
@@ -364,21 +410,26 @@ public class CombatLogger extends JavaPlugin implements Listener {
             // Получаем и сохраняем все предметы ДО очистки
             List<ItemStack> allItems = new ArrayList<>();
 
-            // Основной инвентарь
-            for (ItemStack item : player.getInventory().getContents()) {
+            // Основной инвентарь (слоты 0-35)
+            ItemStack[] contents = player.getInventory().getContents();
+            for (int i = 0; i < contents.length; i++) {
+                ItemStack item = contents[i];
                 if (item != null && !item.getType().isAir()) {
                     allItems.add(item.clone()); // Клонируем, чтобы не потерять
                 }
             }
 
-            // Броня
-            for (ItemStack armor : player.getInventory().getArmorContents()) {
+            // Броня (слоты 36-39)
+            ItemStack[] armorContents = player
+                .getInventory()
+                .getArmorContents();
+            for (ItemStack armor : armorContents) {
                 if (armor != null && !armor.getType().isAir()) {
                     allItems.add(armor.clone());
                 }
             }
 
-            // Оффхенд (для версий 1.9+)
+            // Оффхенд (слот 40, для версий 1.9+)
             try {
                 ItemStack offhand = player.getInventory().getItemInOffHand();
                 if (offhand != null && !offhand.getType().isAir()) {
@@ -390,7 +441,14 @@ public class CombatLogger extends JavaPlugin implements Listener {
 
             // 3. Очистка инвентаря (делаем это перед дропом)
             player.getInventory().clear();
-            player.getInventory().setArmorContents(null);
+            player.getInventory().setArmorContents(new ItemStack[4]);
+
+            // Очищаем оффхенд
+            try {
+                player.getInventory().setItemInOffHand(null);
+            } catch (NoSuchMethodError e) {
+                // Для старых версий
+            }
 
             // Сбрасываем уровень опыта и сохраняем его для дропа
             int exp = player.getTotalExperience();
@@ -420,7 +478,12 @@ public class CombatLogger extends JavaPlugin implements Listener {
         } else if (clearInventory) {
             // Если не дропаем, но нужно очистить
             player.getInventory().clear();
-            player.getInventory().setArmorContents(null);
+            player.getInventory().setArmorContents(new ItemStack[4]);
+            try {
+                player.getInventory().setItemInOffHand(null);
+            } catch (NoSuchMethodError e) {
+                // Для старых версий
+            }
             player.setTotalExperience(0);
             player.setLevel(0);
             player.setExp(0);
@@ -453,6 +516,17 @@ public class CombatLogger extends JavaPlugin implements Listener {
 
         // Удаляем из комбата
         combatPlayers.remove(player.getUniqueId());
+
+        // Удаляем метаданные через тик, чтобы избежать утечек памяти
+        Bukkit.getScheduler().runTaskLater(
+            this,
+            () -> {
+                if (player.isOnline()) {
+                    player.removeMetadata("combatlogger_death", this);
+                }
+            },
+            20L
+        );
     }
 
     private void tagPlayer(Player player) {
