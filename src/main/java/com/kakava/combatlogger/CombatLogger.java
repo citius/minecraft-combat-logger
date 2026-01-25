@@ -3,9 +3,7 @@ package com.kakava.combatlogger;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldguard.WorldGuard;
 import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
-import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.flags.Flags;
-import com.sk89q.worldguard.protection.flags.StateFlag;
 import com.sk89q.worldguard.protection.regions.RegionQuery;
 import java.util.*;
 import org.bukkit.Bukkit;
@@ -382,12 +380,6 @@ public class CombatLogger extends JavaPlugin implements Listener {
     }
 
     private void punishCombatLogger(Player player) {
-        // Помечаем игрока, чтобы предотвратить стандартный дроп при смерти
-        player.setMetadata(
-            "combatlogger_death",
-            new org.bukkit.metadata.FixedMetadataValue(this, true)
-        );
-
         // 1. Эффекты
         if (playSound) {
             player
@@ -400,128 +392,37 @@ public class CombatLogger extends JavaPlugin implements Listener {
                 );
         }
 
-        // 2. Выброс инвентаря
-        if (dropItems) {
-            // Получаем и сохраняем все предметы ДО очистки
-            List<ItemStack> allItems = new ArrayList<>();
-
-            // Основной инвентарь (слоты 0-35)
-            ItemStack[] contents = player.getInventory().getContents();
-            for (int i = 0; i < contents.length; i++) {
-                ItemStack item = contents[i];
-                if (item != null && !item.getType().isAir()) {
-                    allItems.add(item.clone()); // Клонируем, чтобы не потерять
-                }
-            }
-
-            // Броня (слоты 36-39)
-            ItemStack[] armorContents = player
-                .getInventory()
-                .getArmorContents();
-            for (ItemStack armor : armorContents) {
-                if (armor != null && !armor.getType().isAir()) {
-                    allItems.add(armor.clone());
-                }
-            }
-
-            // Оффхенд (слот 40, для версий 1.9+)
-            try {
-                ItemStack offhand = player.getInventory().getItemInOffHand();
-                if (offhand != null && !offhand.getType().isAir()) {
-                    allItems.add(offhand.clone());
-                }
-            } catch (NoSuchMethodError e) {
-                // Для старых версий
-            }
-
-            // 3. Очистка инвентаря (делаем это перед дропом)
+        // 2. Если включено clear-inventory, очищаем инвентарь перед смертью
+        if (clearInventory) {
             player.getInventory().clear();
             player.getInventory().setArmorContents(new ItemStack[4]);
-
-            // Очищаем оффхенд
-            try {
-                player.getInventory().setItemInOffHand(null);
-            } catch (NoSuchMethodError e) {
-                // Для старых версий
-            }
-
-            // Сбрасываем уровень опыта и сохраняем его для дропа
-            int exp = player.getTotalExperience();
-            player.setTotalExperience(0);
-            player.setLevel(0);
-            player.setExp(0);
-
-            // 4. Дропаем ВСЕ предметы
-            for (ItemStack item : allItems) {
-                if (item != null && !item.getType().isAir()) {
-                    player
-                        .getWorld()
-                        .dropItemNaturally(player.getLocation(), item);
-                }
-            }
-
-            // 5. Дроп опыта
-            if (exp > 0) {
-                player
-                    .getWorld()
-                    .spawn(
-                        player.getLocation(),
-                        org.bukkit.entity.ExperienceOrb.class
-                    )
-                    .setExperience(exp);
-            }
-        } else if (clearInventory) {
-            // Если не дропаем, но нужно очистить
-            player.getInventory().clear();
-            player.getInventory().setArmorContents(new ItemStack[4]);
-            try {
-                player.getInventory().setItemInOffHand(null);
-            } catch (NoSuchMethodError e) {
-                // Для старых версий
-            }
             player.setTotalExperience(0);
             player.setLevel(0);
             player.setExp(0);
         }
 
-        // 6. Убийство игрока (после дропа предметов)
+        // 3. Убиваем игрока - Minecraft сам дропнет инвентарь (если не очищен)
         player.setHealth(0.0);
 
-        // 7. Сообщение в чат
+        // 4. Сообщение
         if (broadcastMessage) {
-            String message = config.getString("messages.broadcast-escape");
-
-            if (message == null || message.isEmpty()) {
-                message = "&cИгрок %player% вышел во время боя и был наказан!";
-            }
-
-            message = message
+            String message = config
+                .getString(
+                    "messages.broadcast-escape",
+                    "&cИгрок %player% вышел во время боя и был наказан!"
+                )
                 .replace("%player%", player.getName())
                 .replace("%time%", String.valueOf(combatTime));
-
             Bukkit.broadcastMessage(
                 ChatColor.translateAlternateColorCodes('&', message)
             );
         }
 
-        // 8. Логирование
+        // 5. Логирование и удаление из комбата
         getLogger().warning(
             "Игрок " + player.getName() + " наказан за комбат-лог!"
         );
-
-        // Удаляем из комбата
         combatPlayers.remove(player.getUniqueId());
-
-        // Удаляем метаданные через тик, чтобы избежать утечек памяти
-        Bukkit.getScheduler().runTaskLater(
-            this,
-            () -> {
-                if (player.isOnline()) {
-                    player.removeMetadata("combatlogger_death", this);
-                }
-            },
-            20L
-        );
     }
 
     private void tagPlayer(Player player) {
